@@ -1303,6 +1303,27 @@ class _QianchenDevicesPanelState extends State<QianchenDevicesPanel> {
       if (region.isNotEmpty) region,
       if (_ips[p.id]?['vpn'] == true) translate('qc-via-vpn'),
     ].join(' · ');
+    // Qianchen Desk: hourly clock / time zone check reported by the device.
+    final clock = _ips[p.id]?['clock'];
+    var clockText = '';
+    var clockHint = '';
+    if (clock is Map) {
+      final cc = clock['exit_cc']?.toString() ?? '';
+      clockText = cc.isNotEmpty && cc != 'CN'
+          ? '${clock['exit_tz']} · ${translate('qc-clock-follow')} $cc ${clock['exit_ip']}'
+          : '${clock['tz']} · ${translate('qc-clock-no-vpn')}';
+      final skew = clock['skew'];
+      final fixed = clock['fixed'] is List
+          ? (clock['fixed'] as List)
+              .map((e) => translate('qc-clock-fix-$e'))
+              .join('、')
+          : '';
+      clockHint = [
+        if (skew is num)
+          '${translate('qc-clock-skew')} ${(skew.abs() / 1000).toStringAsFixed(1)} s',
+        if (fixed.isNotEmpty) '${translate('qc-clock-fixed')}：$fixed',
+      ].join(' · ');
+    }
     final system = [
       if (p.platform.isNotEmpty) p.platform,
       if (p.username.isNotEmpty || p.hostname.isNotEmpty)
@@ -1435,6 +1456,12 @@ class _QianchenDevicesPanelState extends State<QianchenDevicesPanel> {
                   pub,
                   copy: pub,
                   hint: pubHint.isEmpty ? null : pubHint),
+            ],
+            if (clockText.isNotEmpty) ...[
+              Divider(height: 1, color: line),
+              _infoRow(context, Icons.schedule_rounded, translate('qc-clock'),
+                  clockText,
+                  hint: clockHint.isEmpty ? null : clockHint),
             ],
             if (system.isNotEmpty) ...[
               Divider(height: 1, color: line),

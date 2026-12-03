@@ -279,7 +279,30 @@ async fn start_hbbs_sync_async() {
                         v["qc_thumb"] = json!(jpg);
                     }
                 }
+                // Qianchen Desk: hourly clock / time zone check (installed Windows PCs).
+                #[cfg(windows)]
+                let clock_t0 = if crate::platform::is_installed() {
+                    let r = crate::qianchen_clock::report();
+                    if !r.is_null() {
+                        v["qc_clock"] = r;
+                    }
+                    crate::qianchen_clock::due().then(|| {
+                        v["qc_tq"] = json!(1);
+                        crate::qianchen_clock::now_ms()
+                    })
+                } else {
+                    None
+                };
                 let response = crate::post_request(url.clone(), v.to_string(), "").await;
+                #[cfg(windows)]
+                if let (Some(t0), Ok(body)) = (clock_t0, &response) {
+                    let t1 = crate::qianchen_clock::now_ms();
+                    let server_ms = serde_json::from_str::<Value>(body).ok()
+                        .and_then(|r| r["qc_ms"].as_i64());
+                    // Server clock minus ours, taken at the middle of the round trip.
+                    let skew = server_ms.filter(|_| t1 - t0 < 5_000).map(|ms| ms - (t0 + t1) / 2);
+                    crate::qianchen_clock::run(skew);
+                }
                 if let Err(err) = &response {
                     hbb_common::throttled_log!(API_LOG_INTERVAL, warn, "Heartbeat failed: {err:?}");
                 }
