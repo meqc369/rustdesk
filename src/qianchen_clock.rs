@@ -1,5 +1,6 @@
 //! Qianchen Desk: keep controlled Windows PCs on the right time and, when a VPN is on, on the
-//! time zone and region of the VPN exit. Checked every hour from the heartbeat:
+//! time zone and region of the VPN exit. Checked every hour from the heartbeat (every 5
+//! minutes while no VPN is detected); nothing below is changed until a VPN is on:
 //! - clock: compared with the server's clock and set directly when it is off by more than
 //!   2 s (NTP can be blocked or hijacked by a VPN TUN adapter); Windows time sync is also
 //!   switched on, against Chinese NTP servers, every hour instead of the default 7 days;
@@ -20,13 +21,15 @@ use std::{
 use winreg::{enums::*, RegKey};
 
 const CHECK_INTERVAL: Duration = Duration::from_secs(3600);
+/// No VPN yet (still connecting after boot, or turned off): look again soon.
+const RETRY_NO_VPN: Duration = Duration::from_secs(300);
 const MAX_SKEW_MS: i64 = 2000;
 const NTP_SERVERS: &str = "ntp.aliyun.com,0x9 ntp.tencent.com,0x9 time.windows.com,0x9";
 const PROXY_PORTS: [u16; 5] = [7890, 7897, 10809, 10808, 1080];
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 lazy_static::lazy_static! {
-    static ref LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    static ref NEXT: Mutex<Option<Instant>> = Mutex::new(None);
     static ref REPORT: Mutex<Value> = Mutex::new(Value::Null);
 }
 
@@ -39,9 +42,9 @@ pub fn now_ms() -> i64 {
 
 /// An hourly check is due: the heartbeat asks the server for its clock (`qc_tq`).
 pub fn due() -> bool {
-    LAST.lock()
+    NEXT.lock()
         .unwrap()
-        .map(|t| t.elapsed() >= CHECK_INTERVAL)
+        .map(|t| Instant::now() >= t)
         .unwrap_or(true)
 }
 
@@ -51,11 +54,19 @@ pub fn report() -> Value {
 }
 
 /// Run the check in the background. `skew_ms` is server clock minus ours, if measured.
+/// Nothing is changed unless a VPN is on (exit outside mainland China): before the VPN has
+/// connected the PC's own location and clock are left alone, and the check is repeated
+/// every 5 minutes until the VPN shows up.
 pub fn run(skew_ms: Option<i64>) {
-    *LAST.lock().unwrap() = Some(Instant::now());
+    *NEXT.lock().unwrap() = Some(Instant::now() + CHECK_INTERVAL);
     std::thread::spawn(move || {
         let mut fixed = Vec::new();
-        if let Some(s) = skew_ms {
+        let exit = exit_info();
+        let vpn = matches!(&exit, Some((_, cc, _)) if cc != "CN");
+        if !vpn {
+            *NEXT.lock().unwrap() = Some(Instant::now() + RETRY_NO_VPN);
+        }
+        if let (true, Some(s)) = (vpn, skew_ms) {
             if s.abs() > MAX_SKEW_MS {
                 match set_clock(s) {
                     Ok(()) => fixed.push("time"),
@@ -63,12 +74,11 @@ pub fn run(skew_ms: Option<i64>) {
                 }
             }
         }
-        if ensure_ntp() {
+        if vpn && ensure_ntp() {
             fixed.push("ntp");
         }
-        let exit = exit_info();
         if let Some((_, cc, iana)) = &exit {
-            if cc != "CN" {
+            if vpn {
                 if let Some(win) = windows_tz(iana) {
                     if current_tz().as_deref() != Some(win) {
                         if set_tz(win) {
@@ -90,6 +100,7 @@ pub fn run(skew_ms: Option<i64>) {
             "t": now_ms() / 1000,
             "skew": skew_ms,
             "fixed": fixed,
+            "vpn": vpn,
             "tz": current_tz().unwrap_or_default(),
             "exit_ip": ip,
             "exit_cc": cc,
