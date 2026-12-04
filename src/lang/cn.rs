@@ -385,6 +385,8 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("qc-grid-view", "缩略图视图"),
         ("qc-list-view", "列表视图"),
         ("qc-thumb-loading", "正在获取画面…"),
+        ("qc-thumb-click", "点击画面开始远程控制"),
+        ("qc-thumb-recent", "当前画面 · 约 20 秒刷新一次"),
         ("qc-show-detail", "查看详情"),
         ("qc-schedule", "定时开关机"),
         ("qc-schedule-tip", "到点由服务器自动执行。关机：跳过正在被远程控制的电脑。开机：需要电脑在 BIOS 里打开网络唤醒，并且家里还有一台装了千尘desk 的电脑开着（由它代发开机信号）；电脑升级到最新版并开机过一次后才能定时开机。"),

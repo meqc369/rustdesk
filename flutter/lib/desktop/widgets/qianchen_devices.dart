@@ -418,7 +418,7 @@ class _QianchenDevicesPanelState extends State<QianchenDevicesPanel> {
       _queryOnlines();
       _fetchIps();
     });
-    if (_grid) _startThumbs();
+    _startThumbs();
   }
 
   @override
@@ -435,6 +435,7 @@ class _QianchenDevicesPanelState extends State<QianchenDevicesPanel> {
     if (id == _selectedId) return;
     setState(() => _selectedId = id);
     bind.setLocalFlutterOption(k: 'qc-last-device', v: id);
+    if (!_grid) _fetchThumbs();
   }
 
   /// Every minute: check the login is still valid (changing the account password
@@ -611,8 +612,7 @@ class _QianchenDevicesPanelState extends State<QianchenDevicesPanel> {
   void _setGrid(bool on) {
     setState(() => _grid = on);
     bind.setLocalFlutterOption(k: 'qc-grid-view', v: on ? 'Y' : '');
-    _thumbTimer?.cancel();
-    if (on) _startThumbs();
+    _fetchThumbs();
   }
 
   void _startThumbs() {
@@ -620,10 +620,14 @@ class _QianchenDevicesPanelState extends State<QianchenDevicesPanel> {
     _thumbTimer = Timer.periodic(const Duration(seconds: 10), (_) => _fetchThumbs());
   }
 
-  /// Online devices send a fresh screenshot within ~20 s of being asked.
+  /// Online devices send a fresh screenshot within ~20 s of being asked: all of them in
+  /// the thumbnail view, only the selected one (shown in its detail panel) in the list view.
   Future<void> _fetchThumbs() async {
-    if (!_grid || !gFFI.userModel.isLogin) return;
-    final ids = _myDevices().where(_isOnline).map((e) => e.id).toList();
+    if (!gFFI.userModel.isLogin) return;
+    final ids = _myDevices()
+        .where((p) => _isOnline(p) && (_grid || p.id == _selectedId))
+        .map((e) => e.id)
+        .toList();
     if (ids.isEmpty) return;
     try {
       final data = await _qcApi('thumbs?ids=${ids.join(',')}');
@@ -1432,8 +1436,9 @@ class _QianchenDevicesPanelState extends State<QianchenDevicesPanel> {
             ),
           ).paddingOnly(top: 6),
         const SizedBox(height: 16),
-        // Facts about the device.
-        Container(
+        // Facts about the device, with its current screen on the right when there is room.
+        LayoutBuilder(builder: (context, box) {
+          final info = Container(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
           decoration: BoxDecoration(
             color: Theme.of(context).hoverColor.withOpacity(0.45),
@@ -1473,7 +1478,16 @@ class _QianchenDevicesPanelState extends State<QianchenDevicesPanel> {
                   p.note),
             ],
           ]),
-        ),
+          );
+          if (!online || box.maxWidth < 680) return info;
+          return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(child: info),
+            const SizedBox(width: 14),
+            SizedBox(
+                width: (box.maxWidth * 0.36).clamp(240.0, 380.0),
+                child: _detailScreen(context, p)),
+          ]);
+        }),
         if (online) ...[
           const SizedBox(height: 22),
           _sectionTitle(context, translate('qc-run-status')),
@@ -1540,6 +1554,50 @@ class _QianchenDevicesPanelState extends State<QianchenDevicesPanel> {
                   fontSize: 12, color: color, fontWeight: FontWeight.w500)),
         ]),
       );
+
+  /// Latest screenshot of the selected device; click to start remote control.
+  Widget _detailScreen(BuildContext context, Peer p) {
+    final muted = Theme.of(context).textTheme.bodySmall?.color;
+    final thumb = _thumbs[p.id];
+    final age = thumb == null
+        ? null
+        : DateTime.now()
+            .difference(DateTime.fromMillisecondsSinceEpoch(thumb.t * 1000))
+            .inSeconds;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Tooltip(
+        message: translate('qc-thumb-click'),
+        child: Material(
+          color: MyTheme.accent.withOpacity(0.08),
+          borderRadius: BorderRadius.circular(14),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => connect(context, p.id),
+            child: AspectRatio(
+              aspectRatio: 16 / 10,
+              child: thumb != null
+                  ? Image.memory(thumb.jpg, fit: BoxFit.cover, gaplessPlayback: true)
+                  : Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                      const Icon(Icons.hourglass_top_rounded,
+                          size: 26, color: MyTheme.accent),
+                      const SizedBox(height: 6),
+                      Text(translate('qc-thumb-loading'),
+                          style: TextStyle(fontSize: 12, color: muted)),
+                    ]),
+            ),
+          ),
+        ),
+      ),
+      if (age != null)
+        Text(
+          age < 60
+              ? translate('qc-thumb-recent')
+              : '${age ~/ 60} ${translate('qc-minutes-ago')}',
+          textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 12, color: muted),
+        ).paddingOnly(top: 6),
+    ]);
+  }
 
   Widget _infoRow(BuildContext context, IconData icon, String label, String value,
       {String? copy, bool accent = false, String? hint}) {

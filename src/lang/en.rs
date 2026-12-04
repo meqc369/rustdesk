@@ -74,6 +74,8 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("qc-grid-view", "Thumbnail view"),
         ("qc-list-view", "List view"),
         ("qc-thumb-loading", "Getting the screen…"),
+        ("qc-thumb-click", "Click to start remote control"),
+        ("qc-thumb-recent", "Current screen · refreshed about every 20 s"),
         ("qc-show-detail", "Details"),
         ("qc-schedule", "Scheduled power on/off"),
         ("qc-schedule-tip", "Run by the server. Power off skips computers being controlled. Power on needs Wake-on-LAN in the BIOS and another computer with Qianchen Desk switched on at home."),
