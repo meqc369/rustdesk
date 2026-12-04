@@ -58,6 +58,8 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("qc-clock-follow", "set from the VPN exit"),
         ("qc-clock-no-vpn", "no VPN detected, nothing changed"),
         ("qc-vpn-exit", "VPN exit"),
+        ("qc-clock-tz-failed", "time zone not set, retrying hourly"),
+        ("qc-clock-pending", "VPN found, not set yet"),
         ("qc-clock-apply", "Set from exit again"),
         ("qc-clock-apply-sent", "Asking the device to use its current VPN exit…"),
         ("qc-clock-apply-ok", "Done; updated here in about half a minute"),

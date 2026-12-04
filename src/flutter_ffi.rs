@@ -1866,6 +1866,27 @@ pub fn main_init(app_dir: String, custom_client_config: String) {
     initialize(&app_dir, &custom_client_config);
     crate::keyboard::shortcuts::reload_from_config();
     qc_reset_i444_once();
+    qc_adaptive_view_once();
+}
+
+/// Qianchen Desk: saved devices kept the old 1:1 default; switch them to "fit window" once.
+fn qc_adaptive_view_once() {
+    const FLAG: &str = "qc-adaptive-view-default";
+    if LocalConfig::get_option(FLAG) == "Y" {
+        return;
+    }
+    LocalConfig::set_option(FLAG.to_owned(), "Y".to_owned());
+    for (id, modified, path) in PeerConfig::get_vec_id_modified_time_path(&None) {
+        let mut cfg = PeerConfig::load(&id);
+        if cfg.view_style == "adaptive" {
+            continue;
+        }
+        cfg.view_style = "adaptive".to_owned();
+        cfg.store(&id);
+        if let Ok(f) = std::fs::File::options().write(true).open(&path) {
+            let _ = f.set_modified(modified);
+        }
+    }
 }
 
 /// Qianchen Desk: 4:4:4 used to be on by default and every saved device copied that value.

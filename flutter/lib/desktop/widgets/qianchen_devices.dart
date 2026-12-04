@@ -1329,7 +1329,15 @@ class _QianchenDevicesPanelState extends State<QianchenDevicesPanel> {
     var clockText = '';
     var clockHint = '';
     if (clock is Map) {
-      clockText = '${clock['tz']} · ${translate(clock['vpn'] == true ? 'qc-clock-follow' : 'qc-clock-no-vpn')}';
+      final tzErr = '${clock['tz_err'] ?? ''}';
+      final state = clock['vpn'] != true
+          ? 'qc-clock-no-vpn'
+          : tzErr.isNotEmpty
+              ? 'qc-clock-tz-failed'
+              : '${clock['applied'] ?? ''}'.isNotEmpty
+                  ? 'qc-clock-follow'
+                  : 'qc-clock-pending';
+      clockText = '${clock['tz']} · ${translate(state)}';
       final skew = clock['skew'];
       final fixed = clock['fixed'] is List
           ? (clock['fixed'] as List)
@@ -1340,6 +1348,7 @@ class _QianchenDevicesPanelState extends State<QianchenDevicesPanel> {
         if (skew is num)
           '${translate('qc-clock-skew')} ${(skew.abs() / 1000).toStringAsFixed(1)} s',
         if (fixed.isNotEmpty) '${translate('qc-clock-fixed')}：$fixed',
+        if ('${clock['tz_err'] ?? ''}'.isNotEmpty) '${clock['tz_err']}',
       ].join(' · ');
     }
     final system = [

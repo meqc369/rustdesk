@@ -369,6 +369,8 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("qc-clock-follow", "已按 VPN 落地设置"),
         ("qc-clock-no-vpn", "未检测到 VPN，不做修改"),
         ("qc-vpn-exit", "VPN 落地"),
+        ("qc-clock-tz-failed", "时区没改成功，一小时后重试"),
+        ("qc-clock-pending", "检测到 VPN，等待设置"),
         ("qc-clock-apply", "按落地重新设置"),
         ("qc-clock-apply-sent", "正在让对方按当前 VPN 落地重新设置…"),
         ("qc-clock-apply-ok", "对方已收到，约半分钟后这里更新"),

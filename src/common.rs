@@ -2532,6 +2532,11 @@ fn apply_qianchen_defaults() {
         overwrite.insert(k.to_owned(), v.to_owned());
     }
     drop(overwrite);
+    // Remote sessions scale the remote screen to fit this window ("adaptive", not 1:1).
+    config::DEFAULT_DISPLAY_SETTINGS
+        .write()
+        .unwrap()
+        .insert(keys::OPTION_VIEW_STYLE.to_owned(), "adaptive".to_owned());
     // Official updates would replace this build and drop the settings above.
     config::OVERWRITE_SETTINGS
         .write()

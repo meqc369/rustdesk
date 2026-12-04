@@ -4,7 +4,7 @@
 //!   the VPN may not be connected yet;
 //! - the first time a VPN is seen: Windows time zone (and "set time zone automatically" off,
 //!   it would put the real location back), region of the signed-in users, Windows time sync
-//!   (Chinese NTP servers, once a day). Remembered in the `qc-clock-applied` option and not
+//!   (Chinese NTP servers, once a day). Remembered in the `qc-clock-tz-set` option (only once the zone really changed) and not
 //!   changed again, unless the controller asks for it (`apply_now`, the panel's button);
 //! - the clock: compared with the server's and set directly when off by more than 2 s, at
 //!   most once a day;
@@ -29,7 +29,9 @@ const CHECK_INTERVAL: Duration = Duration::from_secs(3600);
 /// No VPN yet (still connecting after boot, or turned off): look again soon.
 const RETRY_NO_VPN: Duration = Duration::from_secs(300);
 const TIME_FIX_INTERVAL: Duration = Duration::from_secs(86400);
-const APPLIED: &str = "qc-clock-applied";
+// New key: builds 45-47 marked PCs as done even when the zone change had failed, so every
+// PC sets it once more with the fixed method.
+const APPLIED: &str = "qc-clock-tz-set";
 const MAX_SKEW_MS: i64 = 2000;
 const NTP_POLL_SECS: u32 = 86400;
 const NTP_SERVERS: &str = "ntp.aliyun.com,0x9 ntp.tencent.com,0x9 time.windows.com,0x9";
@@ -78,6 +80,7 @@ pub fn run(skew_ms: Option<i64>) {
     let force = FORCE.swap(false, Ordering::SeqCst);
     std::thread::spawn(move || {
         let mut fixed = Vec::new();
+        let mut tz_err = String::new();
         let exit = exit_info();
         let vpn = matches!(&exit, Some((_, cc, _)) if cc != "CN");
         if !vpn {
@@ -85,11 +88,19 @@ pub fn run(skew_ms: Option<i64>) {
         }
         if let (true, Some((_, cc, iana))) = (vpn, &exit) {
             if force || Config::get_option(APPLIED).is_empty() {
+                let mut tz_ok = true;
                 if let Some(win) = windows_tz(iana) {
-                    if current_tz().as_deref() != Some(win) && set_tz(win) {
-                        fixed.push("tz");
-                    }
                     disable_auto_tz();
+                    if current_tz().as_deref() != Some(win) {
+                        match set_tz(win) {
+                            Ok(()) => fixed.push("tz"),
+                            Err(e) => {
+                                log::warn!("Qianchen Desk: setting the time zone to {win} failed: {e}");
+                                tz_err = e;
+                                tz_ok = false;
+                            }
+                        }
+                    }
                 }
                 if set_region(cc) {
                     fixed.push("region");
@@ -97,7 +108,10 @@ pub fn run(skew_ms: Option<i64>) {
                 if ensure_ntp() {
                     fixed.push("ntp");
                 }
-                Config::set_option(APPLIED.to_owned(), format!("{cc} {iana}"));
+                // Retried next hour if the zone could not be set.
+                if tz_ok {
+                    Config::set_option(APPLIED.to_owned(), format!("{cc} {iana}"));
+                }
             }
             let time_due = force
                 || LAST_TIME_FIX.lock().unwrap().map(|t| t.elapsed() >= TIME_FIX_INTERVAL).unwrap_or(true);
@@ -122,6 +136,7 @@ pub fn run(skew_ms: Option<i64>) {
             "vpn": vpn,
             "forced": force,
             "applied": Config::get_option(APPLIED),
+            "tz_err": tz_err,
             "tz": current_tz().unwrap_or_default(),
             "exit_ip": ip,
             "exit_cc": cc,
@@ -143,29 +158,23 @@ fn run_cmd(prog: &str, args: &[&str]) -> Option<String> {
 
 // ---- clock ----
 
-fn set_clock(skew_ms: i64) -> Result<(), String> {
-    use windows::{
-        core::w,
-        Win32::{
-            Foundation::{CloseHandle, FILETIME, HANDLE, LUID},
-            Security::{
-                AdjustTokenPrivileges, LookupPrivilegeValueW, LUID_AND_ATTRIBUTES,
-                SE_PRIVILEGE_ENABLED, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY,
-            },
-            System::{
-                SystemInformation::SetSystemTime,
-                Threading::{GetCurrentProcess, OpenProcessToken},
-                Time::FileTimeToSystemTime,
-            },
+/// Enable a privilege the SYSTEM token holds but has switched off by default.
+fn enable_privilege(name: windows::core::PCWSTR) {
+    use windows::Win32::{
+        Foundation::{CloseHandle, HANDLE, LUID},
+        Security::{
+            AdjustTokenPrivileges, LookupPrivilegeValueW, LUID_AND_ATTRIBUTES, SE_PRIVILEGE_ENABLED,
+            TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY,
         },
+        System::Threading::{GetCurrentProcess, OpenProcessToken},
     };
     unsafe {
         let mut token = HANDLE::default();
-        OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &mut token)
-            .map_err(|e| e.to_string())?;
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &mut token).is_err() {
+            return;
+        }
         let mut luid = LUID::default();
-        let ok = LookupPrivilegeValueW(None, w!("SeSystemtimePrivilege"), &mut luid);
-        if ok.is_ok() {
+        if LookupPrivilegeValueW(None, name, &mut luid).is_ok() {
             let tp = TOKEN_PRIVILEGES {
                 PrivilegeCount: 1,
                 Privileges: [LUID_AND_ATTRIBUTES { Luid: luid, Attributes: SE_PRIVILEGE_ENABLED }],
@@ -173,6 +182,19 @@ fn set_clock(skew_ms: i64) -> Result<(), String> {
             let _ = AdjustTokenPrivileges(token, false, Some(&tp), 0, None, None);
         }
         let _ = CloseHandle(token);
+    }
+}
+
+fn set_clock(skew_ms: i64) -> Result<(), String> {
+    use windows::{
+        core::w,
+        Win32::{
+            Foundation::FILETIME,
+            System::{SystemInformation::SetSystemTime, Time::FileTimeToSystemTime},
+        },
+    };
+    enable_privilege(w!("SeSystemtimePrivilege"));
+    unsafe {
         // Unix ms -> FILETIME (100 ns since 1601) -> SYSTEMTIME (UTC)
         let ft100 = ((now_ms() + skew_ms) as u64) * 10_000 + 116_444_736_000_000_000;
         let ft = FILETIME { dwLowDateTime: ft100 as u32, dwHighDateTime: (ft100 >> 32) as u32 };
@@ -323,8 +345,65 @@ fn current_tz() -> Option<String> {
     run_cmd("tzutil", &["/g"]).map(|s| s.trim_end_matches("_dstoff").to_owned())
 }
 
-fn set_tz(win: &str) -> bool {
-    run_cmd("tzutil", &["/s", win]).is_some()
+/// Set the Windows time zone and check it really changed. tzutil alone failed on many PCs
+/// (zone unchanged, no error we could see), so the zone is set through the API with
+/// SeTimeZonePrivilege enabled, and tzutil is only the fallback.
+fn set_tz(win: &str) -> Result<(), String> {
+    let api = set_tz_api(win);
+    if current_tz().as_deref() == Some(win) {
+        return Ok(());
+    }
+    let out = Command::new("tzutil")
+        .args(["/s", win])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|e| e.to_string())?;
+    if current_tz().as_deref() == Some(win) {
+        return Ok(());
+    }
+    let msg = String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        + String::from_utf8_lossy(&out.stderr).trim();
+    Err(format!("api: {}; tzutil {}: {}", api.err().unwrap_or_default(), out.status.code().unwrap_or(-1), msg)
+        .chars()
+        .take(160)
+        .collect())
+}
+
+fn set_tz_api(win: &str) -> Result<(), String> {
+    use windows::{
+        core::w,
+        Win32::{Foundation::SYSTEMTIME, System::Time::*},
+    };
+    let key = RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey(format!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Time Zones\{win}"))
+        .map_err(|e| format!("no zone {win}: {e}"))?;
+    let tzi = key.get_raw_value("TZI").map_err(|e| e.to_string())?.bytes;
+    if tzi.len() < 44 {
+        return Err("bad TZI".to_owned());
+    }
+    let i32_at = |o: usize| i32::from_le_bytes([tzi[o], tzi[o + 1], tzi[o + 2], tzi[o + 3]]);
+    let st_at = |o: usize| {
+        let w = |k: usize| u16::from_le_bytes([tzi[o + 2 * k], tzi[o + 2 * k + 1]]);
+        SYSTEMTIME { wYear: w(0), wMonth: w(1), wDayOfWeek: w(2), wDay: w(3), wHour: w(4), wMinute: w(5), wSecond: w(6), wMilliseconds: w(7) }
+    };
+    fn copy<const N: usize>(dst: &mut [u16; N], s: &str) {
+        for (d, c) in dst.iter_mut().take(N - 1).zip(s.encode_utf16()) {
+            *d = c;
+        }
+    }
+    let mut dtzi = DYNAMIC_TIME_ZONE_INFORMATION {
+        Bias: i32_at(0),
+        StandardBias: i32_at(4),
+        DaylightBias: i32_at(8),
+        StandardDate: st_at(12),
+        DaylightDate: st_at(28),
+        ..Default::default()
+    };
+    copy(&mut dtzi.StandardName, &key.get_value::<String, _>("Std").unwrap_or_default());
+    copy(&mut dtzi.DaylightName, &key.get_value::<String, _>("Dlt").unwrap_or_default());
+    copy(&mut dtzi.TimeZoneKeyName, win);
+    enable_privilege(w!("SeTimeZonePrivilege"));
+    unsafe { SetDynamicTimeZoneInformation(&dtzi) }.map_err(|e| e.to_string())
 }
 
 /// "Set time zone automatically" would move the zone back to where the PC really is.
@@ -337,6 +416,7 @@ fn disable_auto_tz() {
             let _ = k.set_value("Start", &4u32);
         }
     }
+    let _ = run_cmd("sc", &["stop", "tzautoupdate"]);
 }
 
 lazy_static::lazy_static! {

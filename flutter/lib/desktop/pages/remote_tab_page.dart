@@ -125,6 +125,10 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
               : tabController.state.value.tabs[0].key,
           display: _display,
         );
+        // Qianchen Desk: remote control opens full screen.
+        Future.delayed(const Duration(milliseconds: 600), () {
+          if (!stateGlobal.fullscreen.isTrue) stateGlobal.setFullscreen(true);
+        });
       });
     }
   }
