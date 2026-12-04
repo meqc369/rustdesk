@@ -571,6 +571,16 @@ class _QianchenDevicesPanelState extends State<QianchenDevicesPanel> {
 
   String _publicIp(Peer p) => _ips[p.id]?['ip']?.toString() ?? '';
 
+  /// The device's own clock check, when it found a VPN (exit outside mainland China).
+  Map? _vpnClock(Peer p) {
+    final c = _ips[p.id]?['clock'];
+    return c is Map && c['vpn'] == true && '${c['exit_ip'] ?? ''}'.isNotEmpty ? c : null;
+  }
+
+  /// Exit IP to show: the VPN exit the device sees itself (the server often sees the PC's
+  /// real address, since our server is set to bypass the VPN), else what the server sees.
+  String _exitIp(Peer p) => _vpnClock(p)?['exit_ip']?.toString() ?? _publicIp(p);
+
   /// "3 分钟前在线" style text for an offline device, from the server's last heartbeat.
   String _lastSeen(Peer p) {
     final last = (_ips[p.id]?['last'] as num?)?.toInt() ?? 0;
@@ -1159,7 +1169,7 @@ class _QianchenDevicesPanelState extends State<QianchenDevicesPanel> {
     final muted = Theme.of(context).textTheme.bodySmall?.color;
     final isLan = online && _isLan(p);
     final seen = online ? '' : _lastSeen(p);
-    final ip = seen.isNotEmpty ? seen : (isLan ? _lanIp(p) : _publicIp(p));
+    final ip = seen.isNotEmpty ? seen : (isLan ? _lanIp(p) : _exitIp(p));
     return Material(
       color: selected ? MyTheme.accent.withOpacity(0.11) : Colors.transparent,
       borderRadius: BorderRadius.circular(12),
@@ -1301,21 +1311,24 @@ class _QianchenDevicesPanelState extends State<QianchenDevicesPanel> {
     final canEdit = inAb && gFFI.abModel.current.canWrite();
     final lanIp = _lanIp(p);
     final isLan = _isLan(p);
-    final pub = _publicIp(p);
-    final region = _ips[p.id]?['region']?.toString() ?? '';
+    final vpnClock = _vpnClock(p);
+    final pub = _exitIp(p);
+    final region = vpnClock != null
+        ? '${vpnClock['exit_region'] ?? vpnClock['exit_cc'] ?? ''}'
+        : _ips[p.id]?['region']?.toString() ?? '';
     final pubHint = [
       if (region.isNotEmpty) region,
-      if (_ips[p.id]?['vpn'] == true) translate('qc-via-vpn'),
+      if (vpnClock != null)
+        translate('qc-vpn-exit')
+      else if (_ips[p.id]?['vpn'] == true)
+        translate('qc-via-vpn'),
     ].join(' · ');
     // Qianchen Desk: hourly clock / time zone check reported by the device.
     final clock = _ips[p.id]?['clock'];
     var clockText = '';
     var clockHint = '';
     if (clock is Map) {
-      final cc = clock['exit_cc']?.toString() ?? '';
-      clockText = cc.isNotEmpty && cc != 'CN'
-          ? '${clock['exit_tz']} · ${translate('qc-clock-follow')} $cc ${clock['exit_ip']}'
-          : '${clock['tz']} · ${translate('qc-clock-no-vpn')}';
+      clockText = '${clock['tz']} · ${translate(clock['vpn'] == true ? 'qc-clock-follow' : 'qc-clock-no-vpn')}';
       final skew = clock['skew'];
       final fixed = clock['fixed'] is List
           ? (clock['fixed'] as List)
@@ -1466,7 +1479,14 @@ class _QianchenDevicesPanelState extends State<QianchenDevicesPanel> {
               Divider(height: 1, color: line),
               _infoRow(context, Icons.schedule_rounded, translate('qc-clock'),
                   clockText,
-                  hint: clockHint.isEmpty ? null : clockHint),
+                  hint: clockHint.isEmpty ? null : clockHint,
+                  trailing: online
+                      ? TextButton(
+                          onPressed: () => _clockApply(p),
+                          child: Text(translate('qc-clock-apply'),
+                              style: const TextStyle(fontSize: 12)),
+                        )
+                      : null),
             ],
             if (system.isNotEmpty) ...[
               Divider(height: 1, color: line),
@@ -1599,8 +1619,24 @@ class _QianchenDevicesPanelState extends State<QianchenDevicesPanel> {
     ]);
   }
 
+  /// Ask the device to set time zone, region and time from its current VPN exit again.
+  Future<void> _clockApply(Peer p) async {
+    showToast(translate('qc-clock-apply-sent'));
+    final err = await _serverCommand(p.id, 'clock_apply');
+    if (!mounted) return;
+    if (err.isEmpty) {
+      showToast(translate('qc-clock-apply-ok'));
+      Future.delayed(const Duration(seconds: 15), _fetchIps);
+      Future.delayed(const Duration(seconds: 35), _fetchIps);
+    } else {
+      showToast(err == 'skip'
+          ? translate('qc-clock-apply-old')
+          : '${translate('Failed')}: ${translate(err)}');
+    }
+  }
+
   Widget _infoRow(BuildContext context, IconData icon, String label, String value,
-      {String? copy, bool accent = false, String? hint}) {
+      {String? copy, bool accent = false, String? hint, Widget? trailing}) {
     final muted = Theme.of(context).textTheme.bodySmall?.color;
     return Row(children: [
       Icon(icon, size: 16, color: accent ? MyTheme.accent : muted),
@@ -1623,7 +1659,9 @@ class _QianchenDevicesPanelState extends State<QianchenDevicesPanel> {
           ],
         ),
       ),
-      if (copy != null)
+      if (trailing != null)
+        trailing
+      else if (copy != null)
         IconButton(
           tooltip: translate('Copy'),
           visualDensity: VisualDensity.compact,

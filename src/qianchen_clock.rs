@@ -1,21 +1,26 @@
-//! Qianchen Desk: keep controlled Windows PCs on the right time and, when a VPN is on, on the
-//! time zone and region of the VPN exit. Checked every hour from the heartbeat (every 5
-//! minutes while no VPN is detected); nothing below is changed until a VPN is on:
-//! - clock: compared with the server's clock and set directly when it is off by more than
-//!   2 s (NTP can be blocked or hijacked by a VPN TUN adapter); Windows time sync is also
-//!   switched on, against Chinese NTP servers, every hour instead of the default 7 days;
-//! - VPN exit: asked through the local proxy ports of FlClash / Clash (7890, 7897) and
-//!   v2rayN (10809, 10808), or directly (TUN mode). An exit outside mainland China sets the
-//!   Windows time zone (and turns off "set time zone automatically", which would put the
-//!   real location back) and the region of the signed-in users.
-use hbb_common::log;
+//! Qianchen Desk: put controlled Windows PCs on the time zone, region and time of their
+//! VPN exit. Looked at from the heartbeat every hour (every 5 minutes while no VPN is seen):
+//! - nothing is changed unless a VPN is on (exit outside mainland China); right after boot
+//!   the VPN may not be connected yet;
+//! - the first time a VPN is seen: Windows time zone (and "set time zone automatically" off,
+//!   it would put the real location back), region of the signed-in users, Windows time sync
+//!   (Chinese NTP servers, once a day). Remembered in the `qc-clock-applied` option and not
+//!   changed again, unless the controller asks for it (`apply_now`, the panel's button);
+//! - the clock: compared with the server's and set directly when off by more than 2 s, at
+//!   most once a day;
+//! - VPN exit: asked through the signed-in users' system proxy (any client: FlClash, v2rayN,
+//!   RocketPort...), then the usual local ports, then directly (TUN mode).
+use hbb_common::{config::Config, log};
 use serde_json::{json, Value};
 use std::{
     io::{Read, Write},
     net::{SocketAddr, TcpStream, ToSocketAddrs},
     os::windows::process::CommandExt,
     process::Command,
-    sync::Mutex,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use winreg::{enums::*, RegKey};
@@ -23,13 +28,17 @@ use winreg::{enums::*, RegKey};
 const CHECK_INTERVAL: Duration = Duration::from_secs(3600);
 /// No VPN yet (still connecting after boot, or turned off): look again soon.
 const RETRY_NO_VPN: Duration = Duration::from_secs(300);
+const TIME_FIX_INTERVAL: Duration = Duration::from_secs(86400);
+const APPLIED: &str = "qc-clock-applied";
 const MAX_SKEW_MS: i64 = 2000;
+const NTP_POLL_SECS: u32 = 86400;
 const NTP_SERVERS: &str = "ntp.aliyun.com,0x9 ntp.tencent.com,0x9 time.windows.com,0x9";
-const PROXY_PORTS: [u16; 5] = [7890, 7897, 10809, 10808, 1080];
+const PROXY_PORTS: [u16; 7] = [7890, 7897, 10809, 10808, 2080, 7891, 1080];
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 lazy_static::lazy_static! {
     static ref NEXT: Mutex<Option<Instant>> = Mutex::new(None);
+    static ref LAST_TIME_FIX: Mutex<Option<Instant>> = Mutex::new(None);
     static ref REPORT: Mutex<Value> = Mutex::new(Value::Null);
 }
 
@@ -48,17 +57,25 @@ pub fn due() -> bool {
         .unwrap_or(true)
 }
 
+static FORCE: AtomicBool = AtomicBool::new(false);
+
+/// The controller asked to set time zone, region and time from the current VPN exit again.
+/// Runs with the next heartbeat (it brings the server's clock).
+pub fn apply_now() {
+    FORCE.store(true, Ordering::SeqCst);
+    *NEXT.lock().unwrap() = None;
+}
+
 /// Last result, sent with every heartbeat so the device panel can show it.
 pub fn report() -> Value {
     REPORT.lock().unwrap().clone()
 }
 
 /// Run the check in the background. `skew_ms` is server clock minus ours, if measured.
-/// Nothing is changed unless a VPN is on (exit outside mainland China): before the VPN has
-/// connected the PC's own location and clock are left alone, and the check is repeated
-/// every 5 minutes until the VPN shows up.
+/// One check; `skew_ms` is server clock minus ours, if measured.
 pub fn run(skew_ms: Option<i64>) {
     *NEXT.lock().unwrap() = Some(Instant::now() + CHECK_INTERVAL);
+    let force = FORCE.swap(false, Ordering::SeqCst);
     std::thread::spawn(move || {
         let mut fixed = Vec::new();
         let exit = exit_info();
@@ -66,30 +83,32 @@ pub fn run(skew_ms: Option<i64>) {
         if !vpn {
             *NEXT.lock().unwrap() = Some(Instant::now() + RETRY_NO_VPN);
         }
-        if let (true, Some(s)) = (vpn, skew_ms) {
-            if s.abs() > MAX_SKEW_MS {
-                match set_clock(s) {
-                    Ok(()) => fixed.push("time"),
-                    Err(e) => log::warn!("Qianchen Desk: setting the clock failed: {e}"),
-                }
-            }
-        }
-        if vpn && ensure_ntp() {
-            fixed.push("ntp");
-        }
-        if let Some((_, cc, iana)) = &exit {
-            if vpn {
+        if let (true, Some((_, cc, iana))) = (vpn, &exit) {
+            if force || Config::get_option(APPLIED).is_empty() {
                 if let Some(win) = windows_tz(iana) {
-                    if current_tz().as_deref() != Some(win) {
-                        if set_tz(win) {
-                            fixed.push("tz");
-                        }
+                    if current_tz().as_deref() != Some(win) && set_tz(win) {
+                        fixed.push("tz");
                     }
                     disable_auto_tz();
                 }
                 if set_region(cc) {
                     fixed.push("region");
                 }
+                if ensure_ntp() {
+                    fixed.push("ntp");
+                }
+                Config::set_option(APPLIED.to_owned(), format!("{cc} {iana}"));
+            }
+            let time_due = force
+                || LAST_TIME_FIX.lock().unwrap().map(|t| t.elapsed() >= TIME_FIX_INTERVAL).unwrap_or(true);
+            if let (true, Some(s)) = (time_due, skew_ms) {
+                if s.abs() > MAX_SKEW_MS {
+                    match set_clock(s) {
+                        Ok(()) => fixed.push("time"),
+                        Err(e) => log::warn!("Qianchen Desk: setting the clock failed: {e}"),
+                    }
+                }
+                *LAST_TIME_FIX.lock().unwrap() = Some(Instant::now());
             }
         }
         if !fixed.is_empty() {
@@ -101,6 +120,8 @@ pub fn run(skew_ms: Option<i64>) {
             "skew": skew_ms,
             "fixed": fixed,
             "vpn": vpn,
+            "forced": force,
+            "applied": Config::get_option(APPLIED),
             "tz": current_tz().unwrap_or_default(),
             "exit_ip": ip,
             "exit_cc": cc,
@@ -182,8 +203,8 @@ fn ensure_ntp() -> bool {
     if params.get_value::<String, _>("Type").ok().as_deref() != Some("NTP") {
         changed |= params.set_value("Type", &"NTP").is_ok();
     }
-    if client.get_value::<u32, _>("SpecialPollInterval").ok() != Some(3600) {
-        changed |= client.set_value("SpecialPollInterval", &3600u32).is_ok();
+    if client.get_value::<u32, _>("SpecialPollInterval").ok() != Some(NTP_POLL_SECS) {
+        changed |= client.set_value("SpecialPollInterval", &NTP_POLL_SECS).is_ok();
     }
     if changed {
         let _ = run_cmd("net", &["start", "w32time"]);
@@ -197,6 +218,11 @@ fn ensure_ntp() -> bool {
 
 /// (exit IP, country code, IANA time zone) of traffic leaving through the VPN.
 fn exit_info() -> Option<(String, String, String)> {
+    for addr in system_proxies() {
+        if let Some(r) = lookup(Some(addr)) {
+            return Some(r);
+        }
+    }
     let local = |p: u16| SocketAddr::from(([127, 0, 0, 1], p));
     for port in PROXY_PORTS {
         if TcpStream::connect_timeout(&local(port), Duration::from_millis(500)).is_err() {
@@ -207,6 +233,41 @@ fn exit_info() -> Option<(String, String, String)> {
         }
     }
     lookup(None) // TUN mode, or no VPN
+}
+
+/// HTTP proxies set as "system proxy" by the signed-in users (we run as SYSTEM, which has
+/// none of its own). "host:port", or "http=host:port;https=...;socks=..." per scheme.
+fn system_proxies() -> Vec<SocketAddr> {
+    let users = RegKey::predef(HKEY_USERS);
+    let mut out = Vec::new();
+    for sid in users.enum_keys().flatten() {
+        if !sid.starts_with("S-1-5-21-") || sid.ends_with("_Classes") {
+            continue;
+        }
+        let Ok(k) = users.open_subkey(format!(r"{sid}\Software\Microsoft\Windows\CurrentVersion\Internet Settings")) else {
+            continue;
+        };
+        if k.get_value::<u32, _>("ProxyEnable").ok() != Some(1) {
+            continue;
+        }
+        let server: String = k.get_value("ProxyServer").unwrap_or_default();
+        let entry = if server.contains('=') {
+            server
+                .split(';')
+                .find_map(|e| e.strip_prefix("http=").or_else(|| e.strip_prefix("https=")))
+                .unwrap_or_default()
+                .to_owned()
+        } else {
+            server
+        };
+        let entry = entry.trim().trim_start_matches("http://");
+        if let Some(a) = entry.to_socket_addrs().ok().and_then(|mut a| a.next()) {
+            if !out.contains(&a) {
+                out.push(a);
+            }
+        }
+    }
+    out
 }
 
 /// Ask an IP lookup service over plain HTTP, through `proxy` (an HTTP / mixed port) if given.

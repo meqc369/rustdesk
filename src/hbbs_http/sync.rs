@@ -474,6 +474,19 @@ async fn handle_qc_cmd(id: &str, signed: &str, server_now: Option<i64>) {
             crate::platform::lock_screen();
             (true, String::new())
         }
+        "clock_apply" => {
+            // Qianchen Desk: the panel's button: time zone, region and time from the VPN exit again.
+            #[cfg(windows)]
+            let r = if crate::platform::is_installed() {
+                crate::qianchen_clock::apply_now();
+                (true, String::new())
+            } else {
+                (false, "not installed".to_owned())
+            };
+            #[cfg(not(windows))]
+            let r = (false, "Windows only".to_owned());
+            r
+        }
         _ => (false, format!("unknown action {action}")),
     };
     *QC_ACK.lock().unwrap() = Some(json!({ "cid": cid, "ok": ok, "msg": msg, "hash": hash }));
