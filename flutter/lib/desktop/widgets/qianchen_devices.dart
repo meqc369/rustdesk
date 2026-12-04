@@ -635,7 +635,8 @@ class _QianchenDevicesPanelState extends State<QianchenDevicesPanel> {
   Future<void> _fetchThumbs() async {
     if (!gFFI.userModel.isLogin) return;
     final ids = _myDevices()
-        .where((p) => _isOnline(p) && (_grid || p.id == _selectedId))
+        .where((p) =>
+            _isOnline(p) && !_isSelf(p) && (_grid || p.id == _selectedId))
         .map((e) => e.id)
         .toList();
     if (ids.isEmpty) return;
@@ -1499,7 +1500,7 @@ class _QianchenDevicesPanelState extends State<QianchenDevicesPanel> {
             ],
           ]),
           );
-          if (!online || box.maxWidth < 680) return info;
+          if (!online || _isSelf(p) || box.maxWidth < 680) return info;
           return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Expanded(child: info),
             const SizedBox(width: 14),

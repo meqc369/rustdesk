@@ -1,17 +1,42 @@
 //! Qianchen Desk: a small JPEG of the primary screen for the device list's thumbnail view.
 //! Taken only when the server asks (someone is looking at the thumbnails) and nobody is
 //! connected, so it never competes with a remote session for the capturer.
+//! DXGI (Windows) and CGDisplayStream (macOS) only hand out a frame when the screen changes,
+//! so an idle PC never gave one: Windows uses GDI (a plain copy of the current screen),
+//! macOS the system `screencapture` tool.
 use hbb_common::{bail, ResultType};
+#[cfg(not(target_os = "macos"))]
 use scrap::{Display, Frame, TraitCapturer, TraitPixelBuffer};
+#[cfg(not(target_os = "macos"))]
 use std::{io::ErrorKind, time::Duration};
 
 const THUMB_WIDTH: usize = 480;
 
+#[cfg(target_os = "macos")]
+pub fn capture_jpeg() -> ResultType<Vec<u8>> {
+    let path = std::env::temp_dir().join(format!("qc-thumb-{}.png", std::process::id()));
+    let ok = std::process::Command::new("/usr/sbin/screencapture")
+        .args(["-x", "-m", "-t", "png"])
+        .arg(&path)
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    let img = if ok { image::open(&path).ok() } else { None };
+    let _ = std::fs::remove_file(&path);
+    let Some(img) = img else { bail!("screencapture failed") };
+    let rgba = img.to_rgba8();
+    let (w, h) = (rgba.width() as usize, rgba.height() as usize);
+    encode(rgba.as_raw(), w, h, w * 4, false)
+}
+
+#[cfg(not(target_os = "macos"))]
 pub fn capture_jpeg() -> ResultType<Vec<u8>> {
     #[cfg(windows)]
     crate::platform::windows::try_change_desktop();
     let display = Display::primary()?;
     let mut capturer = scrap::Capturer::new(display)?;
+    #[cfg(windows)]
+    capturer.set_gdi();
     for _ in 0..25 {
         match capturer.frame(Duration::from_millis(200)) {
             Ok(Frame::PixelBuffer(pb)) => {
