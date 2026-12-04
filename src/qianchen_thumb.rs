@@ -33,7 +33,11 @@ pub fn capture_jpeg() -> ResultType<Vec<u8>> {
 pub fn capture_jpeg() -> ResultType<Vec<u8>> {
     #[cfg(windows)]
     crate::platform::windows::try_change_desktop();
-    let display = Display::primary()?;
+    // Display::primary() is not implemented on Windows (always NotFound): pick it from the list.
+    let display = Display::all()?
+        .into_iter()
+        .reduce(|a, b| if !a.is_primary() && b.is_primary() { b } else { a })
+        .ok_or_else(|| hbb_common::anyhow::anyhow!("no display"))?;
     let mut capturer = scrap::Capturer::new(display)?;
     #[cfg(windows)]
     capturer.set_gdi();

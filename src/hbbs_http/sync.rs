@@ -318,7 +318,11 @@ async fn start_hbbs_sync_async() {
                         if rsp.remove("qc_thumb").is_some() && conns.is_empty() {
                             std::thread::spawn(|| match crate::qianchen_thumb::capture_jpeg() {
                                 Ok(jpg) => *QC_THUMB.lock().unwrap() = Some(crate::encode64(jpg)),
-                                Err(e) => log::debug!("thumbnail: {e}"),
+                                Err(e) => {
+                                    log::debug!("thumbnail: {e}");
+                                    // Shown in the server's device diagnostics (agent log).
+                                    *QC_REJECT.lock().unwrap() = Some(format!("thumbnail: {e}"));
+                                }
                             });
                         }
                         if let Some(cmd) = rsp.remove("qc_cmd") {
