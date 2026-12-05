@@ -21,6 +21,7 @@ import '../../models/ab_model.dart';
 import '../../models/peer_model.dart';
 import '../../models/platform_model.dart';
 import '../../utils/http_service.dart' as http;
+import 'qianchen_style.dart';
 
 /// Qianchen Desk: this computer's heartbeat reaches the server even when UDP registration
 /// does not (a VPN), so connections still work; the status bar shows that instead of
@@ -724,16 +725,20 @@ class _QianchenDevicesPanelState extends State<QianchenDevicesPanel> {
         return Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            SizedBox(
+            Container(
               width: 280,
+              color: QcPalette.of(context).card,
               child: _buildList(context, loggedIn, mine, recent, abPeers,
                   selected?.id ?? '', tags),
             ),
-            VerticalDivider(width: 1, color: Theme.of(context).dividerColor),
+            VerticalDivider(width: 1, color: QcPalette.of(context).line),
             Expanded(
-                child: selected == null
-                    ? _buildEmptyDetail(context, loggedIn)
-                    : _buildDetail(context, selected, abIds.contains(selected.id))),
+                child: Container(
+              color: QcPalette.of(context).page,
+              child: selected == null
+                  ? _buildEmptyDetail(context, loggedIn)
+                  : _buildDetail(context, selected, abIds.contains(selected.id)),
+            )),
           ],
         );
       }),
@@ -1141,10 +1146,14 @@ class _QianchenDevicesPanelState extends State<QianchenDevicesPanel> {
       onTap: onTap,
       child: Row(children: [
         Icon(expanded ? Icons.arrow_drop_down_rounded : Icons.arrow_right_rounded,
-            size: 22),
+            size: 22, color: QcPalette.of(context).muted),
         Text(text,
-            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-      ]).paddingSymmetric(vertical: 8, horizontal: 4),
+            style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: QcPalette.of(context).ink,
+                fontFeatures: const [FontFeature.tabularFigures()])),
+      ]).paddingSymmetric(vertical: 10, horizontal: 6),
     );
   }
 
@@ -1167,129 +1176,40 @@ class _QianchenDevicesPanelState extends State<QianchenDevicesPanel> {
 
   Widget _buildItem(BuildContext context, Peer p, bool selected) {
     final online = _isOnline(p);
-    final muted = Theme.of(context).textTheme.bodySmall?.color;
     final isLan = online && _isLan(p);
     final seen = online ? '' : _lastSeen(p);
     final ip = seen.isNotEmpty ? seen : (isLan ? _lanIp(p) : _exitIp(p));
-    return Material(
-      color: selected ? MyTheme.accent.withOpacity(0.11) : Colors.transparent,
-      borderRadius: BorderRadius.circular(12),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(12),
-        hoverColor: MyTheme.accent.withOpacity(0.05),
-        onTap: () => _select(p.id),
-        onDoubleTap: () => connect(context, p.id),
-        onSecondaryTapDown: (d) {
-          _select(p.id);
-          _showItemMenu(context, p, d.globalPosition);
-        },
-        child: Row(children: [
-          _avatar(context, p, 38, online),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(children: [
-                  Flexible(
-                    child: Text(_name(p),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                            fontSize: 14,
-                            fontWeight:
-                                selected ? FontWeight.w600 : FontWeight.w500)),
-                  ),
-                  if (_isSelf(p))
-                    _chip(translate('qc-this-device'), const Color(0xFFC77A12))
-                        .paddingOnly(left: 6),
-                ]),
-                const SizedBox(height: 2),
-                Row(children: [
-                  Text(formatID(p.id),
-                      style: TextStyle(
-                          fontSize: 12,
-                          color: muted,
-                          fontFeatures: const [FontFeature.tabularFigures()])),
-                  if (ip.isNotEmpty) ...[
-                    Text('  ·  ', style: TextStyle(fontSize: 12, color: muted)),
-                    if (isLan)
-                      Tooltip(
-                        message: translate('qc-lan-same-tip'),
-                        child: const Icon(Icons.lan_rounded,
-                            size: 13, color: MyTheme.accent),
-                      ).paddingOnly(right: 3),
-                    Flexible(
-                      child: Text(ip,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                              fontSize: 12,
-                              color: isLan ? MyTheme.accent : muted,
-                              fontWeight:
-                                  isLan ? FontWeight.w500 : FontWeight.normal)),
-                    ),
-                  ],
-                ]),
-              ],
-            ),
-          ),
-        ]).paddingSymmetric(horizontal: 10, vertical: 9),
-      ),
-    ).paddingSymmetric(horizontal: 8, vertical: 2);
-  }
-
-  /// Platform icon on a tinted tile with a presence dot.
-  Widget _avatar(BuildContext context, Peer p, double size, bool online) {
-    final dot = size * 0.27;
-    return SizedBox(
-      width: size + 2,
-      height: size + 2,
-      child: Stack(children: [
-        Container(
-          width: size,
-          height: size,
-          decoration: BoxDecoration(
-            color: (online ? MyTheme.accent : Colors.grey)
-                .withOpacity(online ? 0.12 : 0.10),
-            borderRadius: BorderRadius.circular(size * 0.28),
-          ),
-          child: Center(child: _platformIcon(p.platform, size * 0.52, online)),
-        ),
-        Positioned(
-          right: 0,
-          bottom: 0,
-          child: Container(
-            width: dot,
-            height: dot,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: online ? const Color(0xFF22B573) : const Color(0xFFB8BEC4),
-              border: Border.all(
-                  color: Theme.of(context).scaffoldBackgroundColor, width: 2),
-            ),
-          ),
-        ),
-      ]),
+    return QcDeviceTile(
+      avatar: _avatar(context, p, 36, online),
+      name: _name(p),
+      idText: formatID(p.id),
+      sub: ip,
+      subAccent: isLan,
+      subTooltip: isLan ? translate('qc-lan-same-tip') : null,
+      badge: _isSelf(p)
+          ? QcChip(translate('qc-this-device'), QcPalette.of(context).amber)
+          : null,
+      selected: selected,
+      online: online,
+      onTap: () => _select(p.id),
+      onDoubleTap: () => connect(context, p.id),
+      onSecondaryTapDown: (d) {
+        _select(p.id);
+        _showItemMenu(context, p, d.globalPosition);
+      },
     );
   }
 
-  Widget _platformIcon(String platform, double size, bool online) {
-    final IconData icon;
-    if (platform == kPeerPlatformMacOS) {
-      icon = Icons.apple;
-    } else if (platform == kPeerPlatformLinux) {
-      icon = Icons.terminal_rounded;
-    } else if (platform == kPeerPlatformAndroid) {
-      icon = Icons.android_rounded;
-    } else if (platform.isEmpty) {
-      icon = Icons.devices_rounded;
-    } else {
-      icon = Icons.window_rounded;
-    }
-    return Icon(icon,
-        size: size,
-        color: online ? MyTheme.accent : Colors.grey.withOpacity(0.6));
+  /// Platform icon on a tile with a presence dot (solid green when online).
+  Widget _avatar(BuildContext context, Peer p, double size, bool online) =>
+      QcAvatar(icon: _platformIconData(p.platform), size: size, online: online);
+
+  IconData _platformIconData(String platform) {
+    if (platform == kPeerPlatformMacOS) return Icons.apple;
+    if (platform == kPeerPlatformLinux) return Icons.terminal_rounded;
+    if (platform == kPeerPlatformAndroid) return Icons.android_rounded;
+    if (platform.isEmpty) return Icons.devices_rounded;
+    return Icons.window_rounded;
   }
 
   Widget _buildEmptyDetail(BuildContext context, bool loggedIn) {
@@ -1365,89 +1285,54 @@ class _QianchenDevicesPanelState extends State<QianchenDevicesPanel> {
       padding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
       children: [
         // Device header with the main action.
-        Container(
-          padding: const EdgeInsets.fromLTRB(18, 16, 16, 16),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [
-                MyTheme.accent.withOpacity(online ? 0.13 : 0.05),
-                MyTheme.accent.withOpacity(0.02),
-              ],
-            ),
-            border: Border.all(color: MyTheme.accent.withOpacity(0.12)),
+        QcDetailHeader(
+          avatar: _avatar(context, p, 56, online),
+          name: _name(p),
+          idText: formatID(p.id),
+          online: online,
+          idTrailing: IconButton(
+            tooltip: translate('Copy'),
+            visualDensity: VisualDensity.compact,
+            icon: Icon(Icons.copy_rounded, size: 14, color: muted),
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: p.id));
+              showToast(translate('Copied'));
+            },
           ),
-          // Narrow window: the button goes under the name so the name keeps one line.
-          child: LayoutBuilder(builder: (context, c) {
-            final narrow = c.maxWidth < 460;
-            final info = Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(children: [
-                  Flexible(
-                    child: Tooltip(
-                      message: _name(p),
-                      waitDuration: const Duration(milliseconds: 600),
-                      child: Text(_name(p),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                              fontSize: 18,
-                              height: 1.25,
-                              fontWeight: FontWeight.w700)),
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: translate('qc-edit-remark'),
-                    visualDensity: VisualDensity.compact,
-                    icon: Icon(Icons.edit_rounded, size: 15, color: muted),
-                    onPressed: () => _editRemark(p, canEdit),
-                  ),
-                ]),
-                Wrap(spacing: 6, runSpacing: 4, children: [
-                  if (_isSelf(p))
-                    _chip(translate('qc-this-device'), const Color(0xFFC77A12),
-                        icon: Icons.person_pin_circle_rounded),
-                  _chip(
-                      online
-                          ? translate('Online')
-                          : [translate('Offline'), _lastSeen(p)]
-                              .where((e) => e.isNotEmpty)
-                              .join(' · '),
-                      online ? const Color(0xFF1E9E63) : Colors.grey),
-                  if (isLan)
-                    _chip(translate('qc-lan'), MyTheme.accent,
-                        icon: Icons.lan_rounded),
-                  if (inAb) _chip(translate('My devices'), const Color(0xFF5B6B9A)),
-                ]),
-              ],
-            );
-            final button = ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12)),
-              ),
-              icon: const Icon(Icons.desktop_windows_rounded, size: 18),
-              label: Text(translate('Remote control'),
-                  style: const TextStyle(fontWeight: FontWeight.w600)),
-              onPressed: () => connect(context, p.id),
-            );
-            final top = Row(children: [
-              _avatar(context, p, 54, online),
-              const SizedBox(width: 14),
-              Expanded(child: info),
-              if (!narrow) ...[const SizedBox(width: 12), button],
-            ]);
-            if (!narrow) return top;
-            return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              top,
-              const SizedBox(height: 12),
-              button,
-            ]);
-          }),
+          editButton: IconButton(
+            tooltip: translate('qc-edit-remark'),
+            visualDensity: VisualDensity.compact,
+            icon: Icon(Icons.edit_rounded, size: 15, color: muted),
+            onPressed: () => _editRemark(p, canEdit),
+          ),
+          chips: [
+            if (_isSelf(p))
+              _chip(translate('qc-this-device'), QcPalette.of(context).amber,
+                  icon: Icons.person_pin_circle_rounded),
+            _chip(
+                online
+                    ? translate('Online')
+                    : [translate('Offline'), _lastSeen(p)]
+                        .where((e) => e.isNotEmpty)
+                        .join(' · '),
+                online ? QcPalette.of(context).online : Colors.grey),
+            if (isLan)
+              _chip(translate('qc-lan'), QcPalette.of(context).brand,
+                  icon: Icons.lan_rounded),
+            if (inAb) _chip(translate('My devices'), const Color(0xFF5B6B9A)),
+          ],
+          action: ElevatedButton.icon(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: QcPalette.of(context).brand,
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+              shape:
+                  RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+            icon: const Icon(Icons.desktop_windows_rounded, size: 18),
+            label: Text(translate('Remote control'),
+                style: const TextStyle(fontWeight: FontWeight.w700)),
+            onPressed: () => connect(context, p.id),
+          ),
         ),
         if (!inAb && gFFI.userModel.isLogin)
           Align(
@@ -1463,30 +1348,22 @@ class _QianchenDevicesPanelState extends State<QianchenDevicesPanel> {
         LayoutBuilder(builder: (context, box) {
           final info = Container(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-          decoration: BoxDecoration(
-            color: Theme.of(context).hoverColor.withOpacity(0.45),
-            borderRadius: BorderRadius.circular(14),
-          ),
-          child: Column(children: [
-            _infoRow(context, Icons.tag_rounded, translate('qc-device-id'),
-                formatID(p.id),
-                copy: p.id),
+          decoration: qcCard(context),
+          child: Column(children: _divided(line, [
+            // The device code is in the header (with its copy button).
             if (lanIp.isNotEmpty) ...[
-              Divider(height: 1, color: line),
               _infoRow(context, Icons.lan_rounded, translate('qc-lan-ip'), lanIp,
                   copy: lanIp,
                   accent: isLan,
                   hint: isLan ? translate('qc-lan-same-tip') : null),
             ],
             if (pub.isNotEmpty) ...[
-              Divider(height: 1, color: line),
               _infoRow(context, Icons.public_rounded, translate('qc-public-ip'),
                   pub,
                   copy: pub,
                   hint: pubHint.isEmpty ? null : pubHint),
             ],
             if (clockText.isNotEmpty) ...[
-              Divider(height: 1, color: line),
               _infoRow(context, Icons.schedule_rounded, translate('qc-clock'),
                   clockText,
                   hint: clockHint.isEmpty ? null : clockHint,
@@ -1499,15 +1376,13 @@ class _QianchenDevicesPanelState extends State<QianchenDevicesPanel> {
                       : null),
             ],
             if (system.isNotEmpty) ...[
-              Divider(height: 1, color: line),
               _infoRow(context, Icons.computer_rounded, translate('System'), system),
             ],
             if (p.note.isNotEmpty) ...[
-              Divider(height: 1, color: line),
               _infoRow(context, Icons.sticky_note_2_outlined, translate('qc-note'),
                   p.note),
             ],
-          ]),
+          ])),
           );
           if (!online || _isSelf(p) || box.maxWidth < 680) return info;
           return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1524,10 +1399,7 @@ class _QianchenDevicesPanelState extends State<QianchenDevicesPanel> {
           const SizedBox(height: 10),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-            decoration: BoxDecoration(
-              color: Theme.of(context).hoverColor.withOpacity(0.45),
-              borderRadius: BorderRadius.circular(14),
-            ),
+            decoration: qcCard(context),
             child: _ips[p.id]?['stats'] is Map
                 ? qcStatsGauges(context, _ips[p.id]!['stats'] as Map)
                 : Text(translate('qc-stats-wait'),
@@ -1572,18 +1444,16 @@ class _QianchenDevicesPanelState extends State<QianchenDevicesPanel> {
     );
   }
 
-  Widget _chip(String text, Color color, {IconData? icon}) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-        decoration: BoxDecoration(
-            color: color.withOpacity(0.12),
-            borderRadius: BorderRadius.circular(8)),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          if (icon != null) Icon(icon, size: 12, color: color).paddingOnly(right: 4),
-          Text(text,
-              style: TextStyle(
-                  fontSize: 12, color: color, fontWeight: FontWeight.w500)),
-        ]),
-      );
+  Widget _chip(String text, Color color, {IconData? icon}) =>
+      QcChip(text, color, icon: icon);
+
+  /// Rows with a hairline between them.
+  List<Widget> _divided(Color line, List<Widget> rows) => [
+        for (var i = 0; i < rows.length; i++) ...[
+          if (i > 0) Divider(height: 1, color: line),
+          rows[i],
+        ]
+      ];
 
   /// Latest screenshot of the selected device; click to start remote control.
   Widget _detailScreen(BuildContext context, Peer p) {
@@ -1598,8 +1468,10 @@ class _QianchenDevicesPanelState extends State<QianchenDevicesPanel> {
       Tooltip(
         message: translate('qc-thumb-click'),
         child: Material(
-          color: MyTheme.accent.withOpacity(0.08),
-          borderRadius: BorderRadius.circular(14),
+          color: QcPalette.of(context).card,
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+              side: BorderSide(color: QcPalette.of(context).line)),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onTap: () => connect(context, p.id),
@@ -1647,59 +1519,45 @@ class _QianchenDevicesPanelState extends State<QianchenDevicesPanel> {
 
   Widget _infoRow(BuildContext context, IconData icon, String label, String value,
       {String? copy, bool accent = false, String? hint, Widget? trailing}) {
-    final muted = Theme.of(context).textTheme.bodySmall?.color;
-    return Row(children: [
-      Icon(icon, size: 16, color: accent ? MyTheme.accent : muted),
-      const SizedBox(width: 10),
-      SizedBox(
-        width: 76,
-        child: Text(label, style: TextStyle(fontSize: 13, color: muted)),
-      ),
-      Expanded(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SelectableText(value,
-                style: TextStyle(
-                    fontSize: 14,
-                    color: accent ? MyTheme.accent : null,
-                    fontWeight: accent ? FontWeight.w600 : FontWeight.normal)),
-            if (hint != null)
-              Text(hint, style: TextStyle(fontSize: 12, color: muted)),
-          ],
-        ),
-      ),
-      if (trailing != null)
-        trailing
-      else if (copy != null)
-        IconButton(
-          tooltip: translate('Copy'),
-          visualDensity: VisualDensity.compact,
-          icon: Icon(Icons.copy_rounded, size: 15, color: muted),
-          onPressed: () {
-            Clipboard.setData(ClipboardData(text: copy));
-            showToast(translate('Copied'));
-          },
-        )
-      else
-        const SizedBox(height: 40),
-    ]).paddingSymmetric(vertical: 4);
+    final muted = QcPalette.of(context).muted;
+    return QcInfoRow(
+      icon: icon,
+      label: label,
+      value: value,
+      hint: hint,
+      accent: accent,
+      trailing: trailing ??
+          (copy == null
+              ? null
+              : IconButton(
+                  tooltip: translate('Copy'),
+                  visualDensity: VisualDensity.compact,
+                  icon: Icon(Icons.copy_rounded, size: 15, color: muted),
+                  onPressed: () {
+                    Clipboard.setData(ClipboardData(text: copy));
+                    showToast(translate('Copied'));
+                  },
+                )),
+    );
   }
 
   Widget _tile(IconData icon, String label, VoidCallback onTap) {
+    final c = QcPalette.of(context);
     return Material(
-      color: MyTheme.accent.withOpacity(0.06),
+      color: c.card,
       shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(12),
-          side: BorderSide(color: MyTheme.accent.withOpacity(0.14))),
+          side: BorderSide(color: c.line)),
       child: InkWell(
         borderRadius: BorderRadius.circular(12),
-        hoverColor: MyTheme.accent.withOpacity(0.10),
+        hoverColor: c.brand.withOpacity(0.06),
         onTap: onTap,
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           Icon(icon, size: 18, color: MyTheme.accent),
           const SizedBox(width: 8),
-          Text(translate(label), style: const TextStyle(fontSize: 13)),
+          Text(translate(label),
+              style: TextStyle(
+                  fontSize: 13, fontWeight: FontWeight.w600, color: c.ink)),
         ]).paddingSymmetric(horizontal: 16, vertical: 12),
       ),
     );
@@ -1728,12 +1586,7 @@ class _QianchenDevicesPanelState extends State<QianchenDevicesPanel> {
             label: Text(translate(label)));
   }
 
-  Widget _sectionTitle(BuildContext context, String text) => Text(text,
-      style: TextStyle(
-          fontSize: 13,
-          fontWeight: FontWeight.w600,
-          letterSpacing: 0.5,
-          color: Theme.of(context).textTheme.bodySmall?.color?.withOpacity(0.7)));
+  Widget _sectionTitle(BuildContext context, String text) => QcSectionTitle(text);
 
   Future<void> _power(Peer p, String action, String label) async {
     if (action == 'restart' || action == 'shutdown') {
