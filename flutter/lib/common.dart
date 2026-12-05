@@ -3402,22 +3402,18 @@ Widget buildErrorBanner(BuildContext context,
       ));
 }
 
+/// Qianchen Desk: the remark when there is one, otherwise the computer's own name (then the ID).
 String getDesktopTabLabel(String peerId, String alias) {
-  String label = alias.isEmpty ? peerId : alias;
+  if (alias.isNotEmpty) return alias;
   try {
     String peer = bind.mainGetPeerSync(id: peerId);
     Map<String, dynamic> config = jsonDecode(peer);
-    if (config['info']['hostname'] is String) {
-      String hostname = config['info']['hostname'];
-      if (hostname.isNotEmpty &&
-          !label.toLowerCase().contains(hostname.toLowerCase())) {
-        label += "@$hostname";
-      }
-    }
+    final hostname = config['info']['hostname'];
+    if (hostname is String && hostname.isNotEmpty) return hostname;
   } catch (e) {
     debugPrint("Failed to get hostname:$e");
   }
-  return label;
+  return peerId;
 }
 
 sessionRefreshVideo(SessionID sessionId, PeerInfo pi) async {

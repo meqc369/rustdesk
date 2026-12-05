@@ -33,6 +33,9 @@ pub fn capture_jpeg() -> ResultType<Vec<u8>> {
 pub fn capture_jpeg() -> ResultType<Vec<u8>> {
     #[cfg(windows)]
     crate::platform::windows::try_change_desktop();
+    // Our own window (the 千尘desk main window) would cover what the PC is really showing.
+    #[cfg(windows)]
+    let _hidden = own_windows::hide();
     // Display::primary() is not implemented on Windows (always NotFound): pick it from the list.
     let display = Display::all()?
         .into_iter()
@@ -96,4 +99,86 @@ fn encode(data: &[u8], w: usize, h: usize, stride: usize, bgr: bool) -> ResultTy
         image::ColorType::Rgb8,
     )?;
     Ok(out)
+}
+
+/// Qianchen Desk: 千尘desk's own windows on a controlled PC (often left open, maximized) are
+/// hidden for the moment of the thumbnail and shown again right after (when dropped), without
+/// activating or moving them. Only done while nobody is connected.
+#[cfg(windows)]
+mod own_windows {
+    use windows::{
+        core::{BOOL, PWSTR},
+        Win32::{
+            Foundation::{CloseHandle, HWND, LPARAM},
+            System::Threading::{
+                OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+                PROCESS_QUERY_LIMITED_INFORMATION,
+            },
+            UI::WindowsAndMessaging::{
+                EnumWindows, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetWindowPos,
+                SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+                SWP_SHOWWINDOW,
+            },
+        },
+    };
+
+    pub struct Hidden(Vec<HWND>);
+
+    impl Drop for Hidden {
+        fn drop(&mut self) {
+            for &w in self.0.iter().rev() {
+                unsafe {
+                    let _ = SetWindowPos(w, None, 0, 0, 0, 0, SWP_SHOWWINDOW | KEEP);
+                }
+            }
+        }
+    }
+
+    const KEEP: windows::Win32::UI::WindowsAndMessaging::SET_WINDOW_POS_FLAGS =
+        windows::Win32::UI::WindowsAndMessaging::SET_WINDOW_POS_FLAGS(
+            SWP_NOMOVE.0 | SWP_NOSIZE.0 | SWP_NOZORDER.0 | SWP_NOACTIVATE.0,
+        );
+
+    pub fn hide() -> Hidden {
+        let mut found: Vec<HWND> = Vec::new();
+        unsafe {
+            let _ = EnumWindows(Some(collect), LPARAM(&mut found as *mut Vec<HWND> as isize));
+            for &w in &found {
+                let _ = SetWindowPos(w, None, 0, 0, 0, 0, SWP_HIDEWINDOW | KEEP);
+            }
+        }
+        if !found.is_empty() {
+            // Let the desktop repaint what was underneath before it is copied.
+            std::thread::sleep(std::time::Duration::from_millis(300));
+        }
+        Hidden(found)
+    }
+
+    unsafe extern "system" fn collect(hwnd: HWND, lp: LPARAM) -> BOOL {
+        let out = &mut *(lp.0 as *mut Vec<HWND>);
+        if IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() {
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if pid != 0 && pid != std::process::id() && is_our_exe(pid) {
+                out.push(hwnd);
+            }
+        }
+        true.into()
+    }
+
+    fn is_our_exe(pid: u32) -> bool {
+        let Ok(me) = std::env::current_exe() else { return false };
+        unsafe {
+            let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+                return false;
+            };
+            let mut buf = [0u16; 1024];
+            let mut n = buf.len() as u32;
+            let ok = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut n)
+                .is_ok();
+            let _ = CloseHandle(h);
+            ok && String::from_utf16_lossy(&buf[..n as usize])
+                .eq_ignore_ascii_case(&me.to_string_lossy())
+        }
+    }
 }

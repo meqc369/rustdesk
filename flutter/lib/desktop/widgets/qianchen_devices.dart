@@ -719,6 +719,7 @@ class _QianchenDevicesPanelState extends State<QianchenDevicesPanel> {
         final recent = _filterSort(
             gFFI.recentPeersModel.peers.where((p) => !abIds.contains(p.id)));
         final all = [...mine, ...recent];
+        _syncAliases(abPeers);
         Peer? selected = all.firstWhereOrNull((p) => p.id == _selectedId);
         selected ??= all.isNotEmpty ? all.first : null;
         if (_grid && loggedIn) return _buildGrid(context, mine, tags);
@@ -743,6 +744,19 @@ class _QianchenDevicesPanelState extends State<QianchenDevicesPanel> {
         );
       }),
     );
+  }
+
+  /// Remarks live in the account's address book, but remote window titles read the local
+  /// peer option: copy them over (only when they differ) so titles show the remark.
+  final Map<String, String> _syncedAlias = {};
+  void _syncAliases(List<Peer> abPeers) {
+    for (final p in abPeers) {
+      if (p.alias.isEmpty || _syncedAlias[p.id] == p.alias) continue;
+      _syncedAlias[p.id] = p.alias;
+      if (bind.mainGetPeerOptionSync(id: p.id, key: 'alias') != p.alias) {
+        bind.mainSetPeerAlias(id: p.id, alias: p.alias);
+      }
+    }
   }
 
   Widget _buildList(BuildContext context, bool loggedIn, List<Peer> mine,
