@@ -119,7 +119,11 @@ pub fn run(skew_ms: Option<i64>) {
                 if s.abs() > MAX_SKEW_MS {
                     match set_clock(s) {
                         Ok(()) => fixed.push("time"),
-                        Err(e) => log::warn!("Qianchen Desk: setting the clock failed: {e}"),
+                        Err(e) => {
+                            // Same missing privilege: let Windows time sync fix it as SYSTEM.
+                            log::warn!("Qianchen Desk: setting the clock failed: {e}, resyncing as SYSTEM");
+                            let _ = run_as_system_task("w32tm /resync /force", || false);
+                        }
                     }
                 }
                 *LAST_TIME_FIX.lock().unwrap() = Some(Instant::now());
@@ -345,28 +349,85 @@ fn current_tz() -> Option<String> {
     run_cmd("tzutil", &["/g"]).map(|s| s.trim_end_matches("_dstoff").to_owned())
 }
 
-/// Set the Windows time zone and check it really changed. tzutil alone failed on many PCs
-/// (zone unchanged, no error we could see), so the zone is set through the API with
-/// SeTimeZonePrivilege enabled, and tzutil is only the fallback.
+/// Set the Windows time zone and check it really changed. Our process runs with a SYSTEM
+/// token borrowed from the session (winlogon), which lacks SeTimeZonePrivilege on many PCs
+/// (0x80070522, tzutil exits 5). So: the API first, then tzutil, then tzutil run once by
+/// Task Scheduler as SYSTEM, whose token has the privilege.
 fn set_tz(win: &str) -> Result<(), String> {
     let api = set_tz_api(win);
     if current_tz().as_deref() == Some(win) {
         return Ok(());
     }
-    let out = Command::new("tzutil")
-        .args(["/s", win])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map_err(|e| e.to_string())?;
+    let direct = run_code("tzutil", &["/s", win]);
     if current_tz().as_deref() == Some(win) {
         return Ok(());
     }
-    let msg = String::from_utf8_lossy(&out.stdout).trim().to_owned()
-        + String::from_utf8_lossy(&out.stderr).trim();
-    Err(format!("api: {}; tzutil {}: {}", api.err().unwrap_or_default(), out.status.code().unwrap_or(-1), msg)
-        .chars()
-        .take(160)
-        .collect())
+    let task = run_as_system_task(&format!("tzutil /s \"{win}\""), || {
+        current_tz().as_deref() == Some(win)
+    });
+    if task.is_ok() {
+        return Ok(());
+    }
+    Err(format!(
+        "api: {}; tzutil {}; task: {}",
+        api.err().unwrap_or_default(),
+        direct,
+        task.err().unwrap_or_default()
+    )
+    .chars()
+    .take(200)
+    .collect())
+}
+
+/// Exit code of a command (-1 if it could not start); its text output is in the local code
+/// page, so it is not shown.
+fn run_code(prog: &str, args: &[&str]) -> i32 {
+    Command::new(prog)
+        .args(args)
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()
+        .and_then(|o| o.status.code())
+        .unwrap_or(-1)
+}
+
+/// Run `cmdline` once as SYSTEM through Task Scheduler and wait up to 15 s for `done`.
+fn run_as_system_task(cmdline: &str, done: impl Fn() -> bool) -> Result<(), String> {
+    const TASK: &str = "QianchenDeskClock";
+    let schtasks = |args: String| -> i32 {
+        Command::new("schtasks")
+            .raw_arg(args)
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .ok()
+            .and_then(|o| o.status.code())
+            .unwrap_or(-1)
+    };
+    // Inside /tr the command's own quotes are written as \".
+    let tr = cmdline.replace('"', "\\\"");
+    let created = schtasks(format!(
+        "/create /f /ru SYSTEM /rl HIGHEST /sc once /st 00:00 /tn {TASK} /tr \"{tr}\""
+    ));
+    if created != 0 {
+        return Err(format!("create {created}"));
+    }
+    let ran = schtasks(format!("/run /tn {TASK}"));
+    let mut ok = false;
+    if ran == 0 {
+        for _ in 0..30 {
+            std::thread::sleep(Duration::from_millis(500));
+            if done() {
+                ok = true;
+                break;
+            }
+        }
+    }
+    schtasks(format!("/delete /f /tn {TASK}"));
+    if ok {
+        Ok(())
+    } else {
+        Err(format!("run {ran}, not applied"))
+    }
 }
 
 fn set_tz_api(win: &str) -> Result<(), String> {
