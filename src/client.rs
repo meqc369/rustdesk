@@ -480,7 +480,10 @@ impl Client {
         }
 
         let other_server = interface.get_lch().read().unwrap().other_server.clone();
-        if other_server.is_none() && !interface.is_force_relay() {
+        // LAN first even when relay is forced: "force relay" is about the internet path (and
+        // "Connect via relay" once clicked is saved for the peer for good), it should never
+        // send two PCs on the same network through a relay server.
+        if other_server.is_none() {
             if let Some((conn, pk)) = Self::qc_try_lan(peer, key).await {
                 log::info!("Qianchen Desk: connected to {} over LAN", peer);
                 return Ok(((conn, true, pk, None, "TCP"), (0, "".to_owned()), false));
@@ -1700,13 +1703,13 @@ impl Client {
             .into_iter()
             .map(|ip| {
                 let addr = format!("{}:{}", ip, RELAY_PORT + 1);
-                async move { connect_tcp_local(addr, None, 800).await }.boxed()
+                async move { connect_tcp_local(addr, None, 1500).await }.boxed()
             })
             .collect();
         if tries.is_empty() {
             return None;
         }
-        let mut conn = match timeout(1000, select_ok(tries)).await {
+        let mut conn = match timeout(2000, select_ok(tries)).await {
             Ok(Ok((conn, _))) => conn,
             other => {
                 log::warn!("Qianchen Desk: LAN connect to {} failed: {:?}", peer, other.map(|r| r.map(|_| ())));
@@ -1714,7 +1717,7 @@ impl Client {
             }
         };
         match timeout(
-            3000,
+            6000,
             Self::secure_connection(peer, signed_id_pk, key, &mut conn),
         )
         .await
