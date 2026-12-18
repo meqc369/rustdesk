@@ -2513,6 +2513,9 @@ fn apply_qianchen_defaults() {
     for (k, v) in [
         (keys::OPTION_VERIFICATION_METHOD, "use-permanent-password"),
         (keys::OPTION_APPROVE_MODE, "password"),
+        // No connection-manager popup on the controlled PC (it was always-on-top and stole focus
+        // on every connection). Only takes effect with the fixed password, as above.
+        ("allow-hide-cm", "Y"),
         // LAN-first connections reach the peer on its direct port (21118).
         (keys::OPTION_DIRECT_SERVER, "Y"),
     ] {
