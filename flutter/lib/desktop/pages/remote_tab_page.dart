@@ -453,14 +453,18 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
       final screenRect = parseParamScreenRect(args);
       final prePeerCount = tabController.length;
       Future.delayed(Duration.zero, () async {
-        if (stateGlobal.fullscreen.isTrue) {
-          await WindowController.fromWindowId(windowId()).setFullscreen(false);
-          stateGlobal.setFullscreen(false, procWnd: false);
+        // Qianchen Desk: remote control stays full screen. Upstream left full screen to place
+        // the window for the new tab; on macOS that animates out of the full-screen Space and
+        // shows whatever is behind it (our main window) before coming back as a plain window.
+        if (stateGlobal.fullscreen.isFalse) {
+          await setNewConnectWindowFrame(windowId(), id!, prePeerCount,
+              WindowType.RemoteDesktop, display, screenRect);
         }
-        await setNewConnectWindowFrame(windowId(), id!, prePeerCount,
-            WindowType.RemoteDesktop, display, screenRect);
         Future.delayed(Duration(milliseconds: isWindows ? 100 : 0), () async {
           await windowOnTop(windowId());
+          Future.delayed(const Duration(milliseconds: 400), () {
+            if (stateGlobal.fullscreen.isFalse) stateGlobal.setFullscreen(true);
+          });
         });
       });
       ConnectionTypeState.init(id);
