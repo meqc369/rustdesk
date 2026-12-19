@@ -432,8 +432,12 @@ impl RendezvousMediator {
         let mut last_dns_check = Instant::now();
         let mut old_latency = 0;
         let mut ema_latency = 0;
+        // Qianchen Desk: whether this socket ever got an answer, to tell a UDP route that never
+        // worked (try the other one) from a network that went away (go back to the direct one).
+        let mut answered = false;
         loop {
             let mut update_latency = || {
+                answered = true;
                 last_register_resp = Some(Instant::now());
                 fails = 0;
                 reg_timeout = MIN_REG_TIMEOUT;
@@ -507,6 +511,16 @@ impl RendezvousMediator {
                                 if last_dns_check.elapsed().as_millis() as i64 > DNS_INTERVAL {
                                     // in some case of network reconnect (dial IP network),
                                     // old UDP socket not work any more after network recover
+                                    {
+                                        use std::sync::atomic::Ordering::Relaxed;
+                                        let direct = &hbb_common::tcp::UDP_DIRECT;
+                                        let v = if answered { true } else { !direct.load(Relaxed) };
+                                        if v != direct.load(Relaxed) {
+                                            log::info!("udp registration: {} the physical network card", if v { "through" } else { "no longer through" });
+                                        }
+                                        direct.store(v, Relaxed);
+                                        answered = false;
+                                    }
                                     if let Some((s, new_addr)) = socket_client::rebind_udp_for(&rz.host).await? {
                                         socket = s;
                                         rz.addr = new_addr.clone();

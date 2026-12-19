@@ -2531,7 +2531,9 @@ fn apply_qianchen_defaults() {
     // up as "ID does not exist" here.
     let mut overwrite = config::OVERWRITE_SETTINGS.write().unwrap();
     for (k, v) in [
-        (keys::OPTION_CUSTOM_RENDEZVOUS_SERVER, "www.pienv.com"),
+        // By address, not www.pienv.com: a VPN in fake-IP mode answers the name with a 198.18.x
+        // address only its TUN can reach, so the registration could not bypass the VPN.
+        (keys::OPTION_CUSTOM_RENDEZVOUS_SERVER, "170.106.189.102"),
         (keys::OPTION_RELAY_SERVER, "47.116.179.157"),
         (keys::OPTION_API_SERVER, "https://www.pienv.com:21114"),
         (keys::OPTION_KEY, "D8u9KJCnAkBwRG6je72oPTVxnHk6oIYXimXfCQJ1jEU="),
