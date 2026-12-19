@@ -412,3 +412,51 @@ async fn handle_received_peers(mut rx: UnboundedReceiver<config::DiscoveryPeer>)
     crate::flutter_ffi::main_load_lan_peers();
     Ok(())
 }
+
+/// Qianchen Desk: our own servers, reached through the physical network card even when a VPN
+/// routes everything into its TUN adapter. Through a global VPN the domestic relay took a trip
+/// abroad and back (~250 ms round trip instead of ~30 ms measured from a hotel Wi-Fi).
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+const DIRECT_SERVERS: [std::net::Ipv4Addr; 2] = [
+    std::net::Ipv4Addr::new(47, 116, 179, 157),   // relay, Aliyun Shanghai
+    std::net::Ipv4Addr::new(170, 106, 189, 102),  // ID / API server
+];
+
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+pub fn direct_route(addr: &std::net::SocketAddr) -> Option<u32> {
+    match addr {
+        std::net::SocketAddr::V4(a) if DIRECT_SERVERS.contains(a.ip()) => physical_interface_index(),
+        _ => None,
+    }
+}
+
+/// Index of the network card that reaches the internet without a VPN. Cached for 30 s,
+/// networks change on the move.
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+fn physical_interface_index() -> Option<u32> {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    static CACHE: Mutex<Option<(Instant, Option<u32>)>> = Mutex::new(None);
+    if let Some((t, v)) = *CACHE.lock().unwrap() {
+        if t.elapsed() < Duration::from_secs(30) {
+            return v;
+        }
+    }
+    use default_net::interface::InterfaceType::{Ethernet, Wireless80211};
+    // Ethernet / Wi-Fi with a private address; one with a gateway first (Windows reports it per
+    // adapter; macOS reports none while a VPN owns the default route, then en0 comes first).
+    let mut cards: Vec<_> = default_net::get_interfaces()
+        .into_iter()
+        .filter(|i| {
+            matches!(i.if_type, Ethernet | Wireless80211)
+                && i.ipv4.iter().any(|n| {
+                    let o = n.addr.octets();
+                    n.addr.is_private() && !(o[0] == 198 && (o[1] == 18 || o[1] == 19))
+                })
+        })
+        .collect();
+    cards.sort_by_key(|i| i.gateway.is_none());
+    let v = cards.first().map(|i| i.index);
+    *CACHE.lock().unwrap() = Some((Instant::now(), v));
+    v
+}

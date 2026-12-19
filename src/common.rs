@@ -2509,6 +2509,10 @@ pub fn rustdesk_interval(i: Interval) -> ThrottledInterval {
 /// Qianchen Desk: built-in server settings and unattended-access defaults.
 /// Server settings are forced; the rest are defaults, so a value saved in the settings page wins.
 fn apply_qianchen_defaults() {
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    {
+        *hbb_common::tcp::DIRECT_ROUTE.write().unwrap() = Some(crate::lan::direct_route);
+    }
     let mut defaults = config::DEFAULT_SETTINGS.write().unwrap();
     for (k, v) in [
         (keys::OPTION_VERIFICATION_METHOD, "use-permanent-password"),
